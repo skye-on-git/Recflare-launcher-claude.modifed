@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data: https://img.recflare.net; style-src 'self'; font-src 'self'; script-src 'self'; connect-src https://www.recflare.net https://api.recflare.net https://rooms.recflare.net https://accounts.recflare.net"
+    />
+    <title>RecFlare Launcher</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body data-mode="flare">
+    <div class="play-bg" aria-hidden="true">
+      <img class="play-photo" id="hero-photo" alt="" hidden />
+      <span class="play-shade"></span>
+    </div>
+    <div class="app">
+      <aside class="dock">
+        <div class="dock-panel">
+          <div class="brand drag">
+            <span class="brand-mark" aria-hidden="true"></span>
+            <span class="brand-name">RecFlare</span>
+          </div>
+          <nav class="dock-nav" id="nav-flare" aria-label="RecFlare">
+            <button class="dock-link" data-view="play" aria-current="page">
+              <span data-icon="house"></span>Home
+            </button>
+            <button class="dock-link" data-view="people"><span data-icon="users"></span>People</button>
+            <button class="dock-link" data-view="chats"><span data-icon="message-circle"></span>Chats</button>
+            <button class="dock-link" data-view="profile"><span data-icon="user"></span>Your profile</button>
+            <button class="dock-link" data-view="photos"><span data-icon="image"></span>Photos</button>
+            <button class="dock-link" data-view="rooms"><span data-icon="door-open"></span>Rooms</button>
+            <button class="dock-link" data-view="popular"><span data-icon="flame"></span>Popular rooms</button>
+            <button class="dock-link" data-view="create"><span data-icon="plus"></span>Create</button>
+          </nav>
+          <nav class="dock-nav" id="nav-studio" aria-label="Studio">
+            <button class="dock-link" data-view="studio"><span data-icon="box"></span>Studio</button>
+          </nav>
+          <nav class="dock-nav dock-nav-bottom" aria-label="Settings">
+            <button class="dock-link" data-view="settings">
+              <span data-icon="settings"></span>Settings
+            </button>
+          </nav>
+          <button class="update-pill" id="launcher-update" hidden>
+            <span data-icon="download"></span><span id="launcher-update-text">Launcher update ready</span>
+          </button>
+          <div class="dock-foot">
+            <button class="btn primary wide" id="sign-in" hidden>
+              <span data-icon="log-in"></span>Sign in
+            </button>
+            <div class="signin-wait" id="sign-in-wait" hidden>
+              <div class="signin-head"><span class="signin-spin"></span>Waiting for your browser</div>
+              <div class="signin-code" id="sign-in-code"></div>
+              <p class="signin-sub">Allow this code on the page that opened.</p>
+              <div class="signin-actions">
+                <button class="btn primary sm" id="sign-in-reopen">
+                  <span data-icon="external-link"></span>Open page
+                </button>
+                <button class="btn ghost sm" id="sign-in-cancel">Cancel</button>
+              </div>
+            </div>
+            <div class="account" id="account">
+              <span class="avatar" id="account-avatar"></span>
+              <span class="account-text">
+                <span class="account-name" id="account-name"></span>
+                <span class="account-sub" id="account-sub"></span>
+              </span>
+              <button class="btn ghost icon" id="sign-out" aria-label="Sign out">
+                <span data-icon="log-out"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <div class="main">
+        <header class="titlebar drag">
+          <span></span>
+          <button class="mode-toggle no-drag" id="mode-toggle" type="button" aria-pressed="false" hidden title="Switch between RecFlare and Studio">
+            <span data-icon="box"></span>Studio<span class="switch" aria-hidden="true"></span>
+          </button>
+          <div class="window-controls no-drag">
+            <button class="win" data-win="minimize" aria-label="Minimize">
+              <span data-icon="minus"></span>
+            </button>
+            <button class="win" data-win="maximize" aria-label="Maximize">
+              <span data-icon="square"></span>
+            </button>
+            <button class="win close" data-win="close" aria-label="Close">
+              <span data-icon="x"></span>
+            </button>
+          </div>
+        </header>
+
+        <main class="content">
+          <section class="view active" id="view-play" data-title="RecFlare">
+            <div class="hero hero-play">
+              <span class="photo-credit" id="photo-credit"></span>
+              <div class="hero-body">
+                <h1 class="flare-logo">
+                  <span class="flare-mark" aria-hidden="true"></span>
+                  <span class="flare-word">RecFlare</span>
+                </h1>
+                <p class="lead" id="game-line"></p>
+                <div class="btn-row">
+                  <button class="btn primary lg" id="play"><span data-icon="play"></span>Play</button>
+                  <button class="btn glass lg" id="play-vr">
+                    <span data-icon="glasses"></span>Play in VR
+                  </button>
+                  <button class="btn glass lg" data-open="https://www.recflare.net/">
+                    <span data-icon="globe"></span>Website
+                  </button>
+                  <button class="btn primary lg" id="game-update" hidden>
+                    <span data-icon="download"></span>Update
+                  </button>
+                  <button class="btn primary lg" id="install" hidden>
+                    <span data-icon="download"></span>Install
+                  </button>
+                </div>
+                <div class="task" id="game-task" hidden>
+                  <div class="task-head">
+                    <span id="game-task-text"></span><span id="game-task-pct"></span>
+                  </div>
+                  <div class="progress"><div class="progress-bar" id="game-bar"></div></div>
+                </div>
+              </div>
+            </div>
+
+            <dl class="stats" id="stats"></dl>
+
+            <section class="block" id="featured-block" hidden>
+              <div class="block-head">
+                <h2>Featured</h2>
+                <div class="carousel-nav">
+                  <button class="btn ghost icon sm" id="featured-prev" aria-label="Previous">
+                    <span data-icon="chevron-left"></span>
+                  </button>
+                  <button class="btn ghost icon sm" id="featured-next" aria-label="Next">
+                    <span data-icon="chevron-right"></span>
+                  </button>
+                </div>
+              </div>
+              <div class="carousel" id="featured" aria-roledescription="carousel"></div>
+              <div class="carousel-dots" id="featured-dots"></div>
+            </section>
+
+            <section class="block">
+              <div class="block-head">
+                <h2>Hot right now</h2>
+                <button class="btn ghost sm" data-goto="popular">
+                  <span data-icon="external-link"></span>All rooms
+                </button>
+              </div>
+              <ul class="rooms" id="rooms"></ul>
+            </section>
+
+            <section class="block" id="favorites-block" hidden>
+              <div class="block-head"><h2>Your favorites</h2></div>
+              <ul class="rooms" id="favorites"></ul>
+            </section>
+
+            <section class="block" id="cheered-block" hidden>
+              <div class="block-head"><h2>Rooms you cheered</h2></div>
+              <ul class="rooms" id="cheered"></ul>
+            </section>
+
+          </section>
+
+          <section class="view" id="view-studio" data-title="Studio">
+            <div class="hero hero-studio">
+              <div class="hero-body">
+                <img class="studio-logo" src="img/studio-logo.png" alt="RecFlare Studio" />
+                <p class="lead">Build rooms and avatar items in Unity, then upload them to RecFlare.</p>
+                <div class="btn-row">
+                  <button class="btn primary lg" id="studio-new">
+                    <span data-icon="plus"></span>New project
+                  </button>
+                  <button class="btn glass lg" id="studio-add">
+                    <span data-icon="folder-plus"></span>Add existing
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="strip">
+              <span class="live-dot" id="unity-dot"></span>
+              <div class="strip-text">
+                <div class="strip-title" id="unity-title"></div>
+                <div class="strip-sub" id="unity-sub"></div>
+              </div>
+              <div class="strip-actions" id="studio-status-actions"></div>
+            </div>
+
+            <div class="panel studio-step" id="studio-step" hidden></div>
+
+            <section class="block" id="projects-block">
+              <div class="block-head"><h2>Projects</h2></div>
+              <ul class="projects" id="projects"></ul>
+              <p class="empty" id="projects-empty" hidden>
+                No projects yet. Start one with New project.
+              </p>
+            </section>
+          </section>
+
+          <section class="view" id="view-people" data-title="People">
+            <div class="page" id="people-body"></div>
+          </section>
+
+          <section class="view" id="view-chats" data-title="Chats">
+            <div class="page" id="chats-body"></div>
+          </section>
+
+          <section class="view" id="view-profile" data-title="Your profile">
+            <div class="page" id="profile-body"></div>
+          </section>
+
+          <section class="view" id="view-photos" data-title="Photos">
+            <div class="page" id="photos-body"></div>
+          </section>
+
+          <section class="view" id="view-rooms" data-title="Rooms">
+            <div class="page" id="rooms-body"></div>
+          </section>
+
+          <section class="view" id="view-popular" data-title="Popular rooms">
+            <div class="page" id="popular-body"></div>
+          </section>
+
+          <section class="view" id="view-create" data-title="Create">
+            <div class="page" id="create-body"></div>
+          </section>
+
+          <section class="view" id="view-room" data-title="Room">
+            <div class="page" id="room-body"></div>
+          </section>
+
+          <section class="view" id="view-person" data-title="Player">
+            <div class="page" id="person-body"></div>
+          </section>
+
+          <section class="view" id="view-settings" data-title="Settings">
+            <div class="page-head">
+              <h1 class="display sm">Settings</h1>
+              <p class="muted">How the launcher starts RecFlare, and where it lives.</p>
+            </div>
+
+            <div class="panel">
+              <h2>RecFlare</h2>
+              <div class="row">
+                <div>
+                  <div class="row-title">Install folder</div>
+                  <div class="row-sub path" id="set-folder"></div>
+                </div>
+                <button class="btn outline" id="change-folder">
+                  <span data-icon="folder-open"></span>Change folder
+                </button>
+              </div>
+              <label class="row">
+                <div>
+                  <div class="row-title">Minimize the launcher when the game starts</div>
+                  <div class="row-sub">It drops to the taskbar while you play.</div>
+                </div>
+                <input type="checkbox" class="switch" data-setting="closeOnPlay" />
+              </label>
+              <label class="row">
+                <div>
+                  <div class="row-title">Keep RecFlare up to date</div>
+                  <div class="row-sub">Patches install before the game starts.</div>
+                </div>
+                <input type="checkbox" class="switch" data-setting="autoUpdate" />
+              </label>
+              <div class="row">
+                <div>
+                  <div class="row-title">While the game starts</div>
+                  <div class="row-sub">Show a fullscreen waiting screen, a small notch at the top of the screen, or nothing.</div>
+                </div>
+                <select class="input" id="launch-screen-mode" aria-label="While the game starts">
+                  <option value="fullscreen">Fullscreen</option>
+                  <option value="notch">Notch at the top</option>
+                  <option value="off">Disabled</option>
+                </select>
+              </div>
+              <label class="row">
+                <div>
+                  <div class="row-title">UI sounds</div>
+                  <div class="row-sub">Soft clicks and chimes as you move around the launcher.</div>
+                </div>
+                <input type="checkbox" class="switch" data-setting="uiSounds" />
+              </label>
+              <div class="row" id="av-row" hidden>
+                <div>
+                  <div class="row-title">Antivirus exclusion</div>
+                  <div class="row-sub" id="av-sub">
+                    Add a Windows Security exclusion for the RecFlare folder so the patch isn't blocked. Needs
+                    your OK in the Windows prompt.
+                  </div>
+                </div>
+                <button class="btn outline" id="av-add">
+                  <span data-icon="shield"></span>Add exclusion
+                </button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <h2>Diagnostics</h2>
+              <dl class="facts" id="facts"></dl>
+              <div class="btn-row">
+                <button class="btn outline" id="verify"><span data-icon="refresh-cw"></span>Verify files</button>
+                <button class="btn ghost danger" id="uninstall">
+                  <span data-icon="trash-2"></span>Uninstall RecFlare
+                </button>
+              </div>
+            </div>
+
+            <div class="panel" id="migrate-panel">
+              <h2>Migrations</h2>
+              <div class="row">
+                <div>
+                  <div class="row-title">Old RecFlare install</div>
+                  <div class="row-sub">Look again for the original RecFlare installer, the old Studio launcher and Studio projects.</div>
+                </div>
+                <button class="btn outline" id="migrate-scan">
+                  <span data-icon="refresh-cw"></span>Scan again
+                </button>
+              </div>
+              <ul class="migrate-log" id="migrate-log"></ul>
+              <p class="row-sub" id="migrate-empty">Nothing has been moved over yet.</p>
+            </div>
+
+            <div class="panel">
+              <h2>About</h2>
+              <div class="row">
+                <div>
+                  <div class="row-title">RecFlare Launcher</div>
+                  <div class="row-sub" id="about-version"></div>
+                  <div class="row-sub" id="about-update" hidden></div>
+                </div>
+                <button class="btn outline" id="check-update" hidden>
+                  <span data-icon="refresh-cw"></span>Check for updates
+                </button>
+                <button class="btn outline" data-open="https://www.recflare.net/">
+                  <span data-icon="globe"></span>RecFlare website
+                </button>
+              </div>
+            </div>
+
+            <div class="panel" id="versions-panel">
+              <h2>Launcher versions</h2>
+              <p class="muted">
+                This is a modified, unofficial launcher made with AI. Versions come from its GitHub page.
+              </p>
+              <div class="row">
+                <div>
+                  <div class="row-title">Install a version</div>
+                  <div class="row-sub" id="version-notes">Loading versions...</div>
+                </div>
+                <select class="input" id="version-select" aria-label="Launcher version" disabled></select>
+                <button class="btn outline" id="version-install" disabled>
+                  <span data-icon="download"></span>Install
+                </button>
+              </div>
+              <div class="row">
+                <div>
+                  <div class="row-title">Official launcher</div>
+                  <div class="row-sub">
+                    Download the official RecFlare launcher and replace this modified one. The modified features go
+                    away; your game, settings and projects stay.
+                  </div>
+                </div>
+                <button class="btn outline" id="install-official">
+                  <span data-icon="shield"></span>Install official launcher
+                </button>
+              </div>
+              <div class="row-sub" id="version-status" hidden></div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo" hidden>
+      <button class="btn ghost icon lightbox-close" id="lightbox-close" type="button" aria-label="Close"><span data-icon="x"></span></button>
+      <figure class="lightbox-fig">
+        <img id="lightbox-img" alt="" />
+        <figcaption id="lightbox-cap"></figcaption>
+        <div class="lightbox-actions" id="lightbox-actions"></div>
+      </figure>
+    </div>
+    <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+    <script src="icons.js"></script>
+    <script src="studio.js"></script>
+    <script src="app.js"></script>
+    <script src="flare-data.js"></script>
+    <script src="flare.js"></script>
+    <script src="sounds.js"></script>
+  </body>
+</html>

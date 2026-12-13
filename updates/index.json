@@ -1,0 +1,21 @@
+{
+  "repo": "skye-on-git/Recflare-launcher-claude.modifed",
+  "versions": [
+    {
+      "version": "0.2.13-mod.2",
+      "base": "0.2.13",
+      "date": "2026-12-13",
+      "notes": "Launch screen can be fullscreen, a notch at the top, or off (Settings). Rename and delete your photos. Choose a room when uploading. Chats show which routes were tried. The update button appears whenever this launcher is not the version on GitHub.",
+      "file": "updates/RecFlare-Launcher-Update-0.2.13-mod.2.exe",
+      "sha256": "6f1142c9abc2c4a2c11df8d01bb0bdd8ae0b056a4c533a72e33f39de99f11823"
+    },
+    {
+      "version": "0.2.13-mod.1",
+      "base": "0.2.13",
+      "date": "2026-12-12",
+      "notes": "First modified release: RecFlare/Studio toggle, RecFlare tabs, room and player pages, photo viewer and upload, launch screen, UI sounds, updates from GitHub.",
+      "file": "updates/RecFlare-Launcher-Update-0.2.13-mod.1.exe",
+      "sha256": "f00da569ec8b1b231bde7d42548486d1f300be6f441bae36977e3bc2b777344c"
+    }
+  ]
+}
