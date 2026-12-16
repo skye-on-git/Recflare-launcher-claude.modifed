@@ -49,7 +49,19 @@
   const fetchHot = async (skip, take) => D.roomsFromHot(await get(`${await svc('rooms')}/rooms/hot?skip=${skip}&take=${take}`));
   const fetchPhotos = async () => D.photosFromSlideshow(await get(`${await svc('api')}/api/images/v1/slideshow?take=40`));
   const fetchRoom = async (id) => D.roomDetail(await get(`${await svc('rooms')}/rooms/${encodeURIComponent(id)}`));
-  const fetchRoomsBy = async (id) => D.roomsFromAny(await get(`${await svc('rooms')}/rooms/createdby/${encodeURIComponent(id)}`));
+  const fetchRoomsBy = async (id) => D.roomsFromAny(await get(`${await svc('rooms')}/rooms/ownedby/${encodeURIComponent(id)}`));
+  const fetchShowcase = async (id) => D.roomsFromAny(await get(`${await svc('rooms')}/showcase/${encodeURIComponent(id)}`));
+  const fetchRelations = async () => D.relationships(await get(`${await svc('api')}/api/relationships/v2/get`));
+  const fetchInteraction = async (id) => D.roomInteraction(await get(`${await svc('rooms')}/rooms/${encodeURIComponent(id)}/interactionby/me`));
+  // Calls that change something. Resolves to the reply; never throws.
+  const change = async (method, url, extra = {}) => {
+    try {
+      return (await api.call('RecFlareLauncher.apiSend', { method, url, ...extra })) ?? { ok: false, status: 0 };
+    } catch {
+      return { ok: false, status: 0 };
+    }
+  };
+  const relations = (force) => cached('relations', fetchRelations, force);
   const fetchPlayerPhotos = async (id) =>
     D.photosFromPlayer(await get(`${await svc('api')}/api/images/v4/player/${encodeURIComponent(id)}?skip=0&take=100`));
 
@@ -86,8 +98,15 @@
     }
     const clean = D.cleanUsername(username);
     if (!clean) return null;
+    const base = await svc('accounts');
     try {
-      return D.pickAccount(D.accountList(await get(`${await svc('accounts')}/account/search?name=${encodeURIComponent(clean)}`)), clean);
+      const one = D.accountOne(await get(`${base}/account/username/${encodeURIComponent(clean)}`));
+      if (one) return one;
+    } catch {
+      // fall through to the search
+    }
+    try {
+      return D.pickAccount(D.accountList(await get(`${base}/account/search?name=${encodeURIComponent(clean)}`)), clean);
     } catch {
       return null;
     }
@@ -147,9 +166,31 @@
     return el('ul', 'rooms', ...rooms.map((r) => roomCard(r, names.get(r.creatorId)?.username)));
   }
 
-  function personCard({ name, sub, id, username, image }) {
-    const card = el('li', 'person', avatar(name, image), el('span', 'person-text', el('span', 'person-name', name), el('span', 'person-sub', sub)));
+  const miniButton = (label, fn, cls = 'outline sm') => {
+    const b = button(cls, label, null, (event) => {
+      event?.stopPropagation?.();
+      void fn();
+    });
+    b.addEventListener('keydown', (e) => e.stopPropagation());
+    return b;
+  };
+  function personCard({ name, sub, id, username, image, actions = [] }) {
+    const card = el(
+      'li',
+      'person',
+      avatar(name, image),
+      el('span', 'person-text', el('span', 'person-name', name), el('span', 'person-sub', sub)),
+      ...(actions.length ? [el('span', 'person-actions', ...actions)] : []),
+    );
     return id || username ? activate(card, () => openPerson({ id, username })) : card;
+  }
+  // Friend-graph calls (?id=<player>); on success the lists reload.
+  async function friendCall(path, id, doneText) {
+    const res = await change('POST', `${await svc('api')}/api/relationships${path}?id=${encodeURIComponent(id)}`);
+    if (!res?.ok) return toast(`That didn't work (HTTP ${res?.status ?? 0}).`, 'circle-alert');
+    memo.delete('relations');
+    if (doneText) toast(doneText, 'check');
+    loaders[current()]?.(true);
   }
 
   function photoTile(photo) {
@@ -241,7 +282,7 @@
       const description = el('input', 'input');
       description.type = 'text';
       description.placeholder = 'Name or description (optional)';
-      description.maxLength = 500;
+      description.maxLength = 280;
       const roomPick = el('select', 'input');
       roomPick.setAttribute('aria-label', 'Room');
       void fillRoomOptions(roomPick);
@@ -330,21 +371,30 @@
   function photoActions(photo) {
     const box = $('lightbox-actions');
     box.replaceChildren();
-    if (!photo.own || !photo.id) return;
+    if (!photo.own) return;
     const showName = () => {
       const rename = button('outline sm', 'Change name', 'pencil', () => editName());
+      const access = button('outline sm', photo.isPublic ? 'Make private' : 'Make public', null, async () => {
+        const result = await api.call('RecFlareLauncher.photoAccess', { imageName: photo.name, isPublic: !photo.isPublic });
+        if (result?.ok) {
+          photo.isPublic = !photo.isPublic;
+          toast(photo.isPublic ? 'Photo is public.' : 'Photo is private.', 'check');
+          refreshPhotos();
+          showName();
+        } else toast(result?.error ?? "The photo couldn't be changed.", 'circle-alert');
+      });
       const del = button('outline sm danger', 'Delete', 'trash-2', () => removePhoto());
-      box.replaceChildren(el('span', 'photo-name', photo.description || 'No name'), rename, del);
+      box.replaceChildren(el('span', 'photo-name', photo.description || 'No name'), rename, access, del);
     };
     const editName = () => {
       const input = el('input', 'input');
       input.type = 'text';
       input.value = photo.description || '';
-      input.maxLength = 500;
+      input.maxLength = 280;
       input.placeholder = 'Photo name';
       const save = button('primary sm', 'Save', 'check', async () => {
         save.disabled = true;
-        const result = await api.call('RecFlareLauncher.photoRename', { id: photo.id, description: input.value.trim() });
+        const result = await api.call('RecFlareLauncher.photoRename', { imageName: photo.name, description: input.value.trim() });
         if (result?.ok) {
           photo.description = input.value.trim();
           toast('Photo name saved.', 'check');
@@ -361,7 +411,7 @@
     const removePhoto = async () => {
       const yes = await RF.confirmBox('Delete this photo?', "It is removed from your account and can't be brought back.", 'Delete photo', 'trash-2');
       if (!yes) return;
-      const result = await api.call('RecFlareLauncher.photoDelete', photo.id);
+      const result = await api.call('RecFlareLauncher.photoDelete', { imageName: photo.name });
       if (result?.ok) {
         closePhoto();
         toast('Photo deleted.', 'check');
@@ -477,124 +527,269 @@
     const recent = D.peopleFromPhotos(photos)
       .slice(0, 12)
       .map((p) => personCard({ name: p.username, sub: `${p.photos} recent photo${p.photos === 1 ? '' : 's'}`, username: p.username }));
+    const friendBlocks = [];
+    if (account) {
+      const rels = await relations(force).catch(() => []);
+      const accounts = await fetchAccounts(rels.map((r) => r.id));
+      const card = (r, sub, actions) => {
+        const a = accounts.get(r.id);
+        return personCard({ name: a?.displayName ?? `Player ${r.id}`, sub: a?.username ? `@${a.username}${sub}` : sub.replace(/^ · /, ''), id: r.id, username: a?.username, image: a?.profileImage, actions });
+      };
+      const incoming = rels.filter((r) => r.type === 2);
+      const friends = rels.filter((r) => r.type === 3).sort((x, y) => Number(y.favorited) - Number(x.favorited));
+      const sent = rels.filter((r) => r.type === 1);
+      if (incoming.length)
+        friendBlocks.push(
+          block(
+            'Friend requests',
+            el('ul', 'people', ...incoming.map((r) => card(r, ' · wants to be friends', [miniButton('Accept', () => friendCall('/v2/acceptfriendrequest', r.id, 'Friend added.'), 'primary sm'), miniButton('Decline', () => friendCall('/v2/removefriend', r.id))]))),
+          ),
+        );
+      friendBlocks.push(
+        block(
+          'Your friends',
+          friends.length
+            ? el('ul', 'people', ...friends.map((r) => card(r, r.favorited ? ' · ★ favorite' : '', [miniButton('Message', () => openChatWith([r.id]))])))
+            : el('p', 'empty', 'No friends yet. Find someone below and add them.'),
+        ),
+      );
+      if (sent.length) friendBlocks.push(block('Requests you sent', el('ul', 'people', ...sent.map((r) => card(r, ' · waiting', [miniButton('Cancel', () => friendCall('/v2/removefriend', r.id))])))));
+    }
     return [
       head('People', 'Find players and see who is making things in RecFlare.'),
       form,
+      ...friendBlocks,
       ...(popular.length ? [block('Popular creators', el('ul', 'people', ...popular))] : []),
       ...(recent.length ? [block('Recently in photos', el('ul', 'people', ...recent))] : []),
     ];
   });
 
-  // Chats: conversations on the left, the open conversation on the right.
-  const chatRoute = { threads: 0, messages: 0 };
-  const THREAD_PATHS = [
-    '/thread', '/threads', '/api/chat/v1/thread', '/api/chat/v1/threads', '/api/threads', '/thread/me',
-    '/threads/me', '/conversations', '/api/chat/v1/conversations', '/chat/thread', '/chats',
-  ];
-  const MESSAGE_PATHS = [
-    '/thread/{id}/message', '/thread/{id}/messages', '/threads/{id}/messages', '/api/chat/v1/thread/{id}/message',
-    '/api/chat/v1/thread/{id}/messages', '/conversations/{id}/messages',
-  ];
-  async function chatGet(kind, paths, id, query = '') {
-    const base = await svc('chat');
-    let status = 0;
-    const tried = [];
-    for (let n = 0; n < paths.length; n++) {
-      const i = (chatRoute[kind] + n) % paths.length;
-      const route = paths[i].replace('{id}', encodeURIComponent(id ?? ''));
-      const res = await api.get(`${base}${route}${query}`);
-      if (res?.ok) {
-        chatRoute[kind] = i;
-        return res.json;
-      }
-      status = res?.status ?? 0;
-      tried.push(`${route} -> ${status || 'no answer'}`);
-      if (status === 401 || status === 403) break;
-    }
-    const error = new Error(`HTTP ${status}`);
-    error.status = status;
-    error.tried = tried;
-    error.host = base;
-    throw error;
+  // Chats: conversations on the left, the open conversation on the right. Talks to the chat service:
+  // GET /thread, GET /thread/{id}, POST /thread (open or create), POST /thread/{id} (send), and
+  // POST .../favorite, .../rename, .../leave, .../read (form-encoded, like the game).
+  let wantedThread = null;
+  let chatTimer = null;
+  const CHAT_ERRORS = {
+    1: 'The message was empty.',
+    5: "You can't message this player.",
+    6: 'The message has characters that are not allowed.',
+    7: 'You recently left this chat.',
+    8: 'This chat is full.',
+    11: 'This chat is under moderation.',
+    14: "You can't chat with a banned player.",
+    15: "This player's privacy settings don't allow messages from you.",
+    16: "This player's privacy settings don't allow messages from you.",
+  };
+  const chatFail = (res) => CHAT_ERRORS[D.chatResult(res?.json)] ?? `The chat service did not accept that (HTTP ${res?.status ?? 0}).`;
+  const loadThreads = (force) => cached('threads', async () => D.chatThreads(await get(`${await svc('chat')}/thread?MessageCount=50`)), force);
+  const loadThread = async (id) => D.chatThreadWithMessages(await get(`${await svc('chat')}/thread/${encodeURIComponent(id)}?MessageCount=50`));
+  const threadTitle = (t, names) =>
+    t.name || t.members.filter((id) => id !== account.accountId).map((id) => names.get(id)?.displayName ?? `Player ${id}`).join(', ') || 'Just you';
+
+  // Open (or find) the chat with these players, then show it in the Chats tab.
+  async function openChatWith(ids) {
+    if (!account) return toast('Sign in to send messages.', 'circle-alert');
+    const res = await change('POST', `${await svc('chat')}/thread`, { form: { ids: ids.map(String), messageContents: '' } });
+    const thread = D.chatThread(res?.json?.chatThread);
+    if (!thread) return toast(chatFail(res), 'circle-alert');
+    memo.delete('threads');
+    wantedThread = thread.id;
+    show('chats');
   }
+
+  async function openThread(meta, pane) {
+    clearInterval(chatTimer);
+    pane.replaceChildren(el('p', 'empty', 'Loading...'));
+    let thread;
+    try {
+      thread = await loadThread(meta.id);
+    } catch {
+      thread = null;
+    }
+    if (!thread) return pane.replaceChildren(note('This conversation could not be loaded.'));
+    const base = await svc('chat');
+    const names = await fetchAccounts([...thread.members, ...thread.messages.map((m) => m.from)].filter((id) => id > 0));
+    const nameOf = (id) => (id === account.accountId ? 'You' : names.get(id)?.displayName ?? names.get(id)?.username ?? `Player ${id}`);
+    let title = threadTitle(thread, names);
+    const heading = el('h2', 'chat-title', title);
+    const log = el('div', 'chat-log');
+    let lastId = 0;
+    const draw = (messages) => {
+      lastId = messages.at(-1)?.id ?? 0;
+      log.replaceChildren(
+        ...messages.map((m) =>
+          m.system
+            ? el('div', 'chat-note', D.mentions(m.text, (id) => names.get(id)?.username))
+            : el('div', `bubble${m.from === account.accountId ? ' mine' : ''}`, el('span', 'bubble-who', nameOf(m.from)), el('span', '', m.text)),
+        ),
+      );
+      if (!messages.length) log.append(el('p', 'empty', 'No messages yet.'));
+      log.scrollTop = log.scrollHeight;
+    };
+    draw(thread.messages);
+
+    let favorite = thread.favorite;
+    const star = button('ghost sm', favorite ? 'Favorited' : 'Favorite', 'star', async () => {
+      const res = await change('POST', `${base}/thread/${thread.id}/favorite`, { form: { favorite: favorite ? 'False' : 'True' } });
+      if (D.chatResult(res?.json) !== 0) return toast(chatFail(res), 'circle-alert');
+      favorite = !favorite;
+      star.lastChild.textContent = favorite ? 'Favorited' : 'Favorite';
+      memo.delete('threads');
+    });
+    const rename = button('ghost sm', 'Rename', 'pencil', () => {
+      const input = el('input', 'input');
+      input.type = 'text';
+      input.value = thread.name;
+      input.maxLength = 128;
+      input.placeholder = 'Chat name';
+      const save = button('primary sm', 'Save', 'check', async () => {
+        const res = await change('POST', `${base}/thread/${thread.id}/rename`, { form: { name: input.value.trim() } });
+        if (D.chatResult(res?.json) !== 0) return toast(chatFail(res), 'circle-alert');
+        thread.name = input.value.trim();
+        title = threadTitle(thread, names);
+        heading.textContent = title;
+        memo.delete('threads');
+        bar.replaceChildren(...normalBar);
+      });
+      bar.replaceChildren(input, save, button('ghost sm', 'Cancel', null, () => bar.replaceChildren(...normalBar)));
+      input.focus();
+    });
+    const leave = button('ghost sm danger', 'Leave', 'log-out', async () => {
+      const yes = await RF.confirmBox('Leave this chat?', 'You stop seeing it. The others keep the conversation.', 'Leave chat', 'log-out');
+      if (!yes) return;
+      const res = await change('POST', `${base}/thread/${thread.id}/leave`);
+      if (D.chatResult(res?.json) !== 0) return toast(chatFail(res), 'circle-alert');
+      memo.delete('threads');
+      loaders.chats(true);
+    });
+    const normalBar = [star, rename, leave];
+    const bar = el('div', 'btn-row', ...normalBar);
+
+    const input = el('input', 'input');
+    input.type = 'text';
+    input.placeholder = 'Write a message';
+    input.maxLength = 500;
+    input.autocomplete = 'off';
+    const sendButton = el('button', 'btn primary', 'Send');
+    sendButton.type = 'submit';
+    const form = el('form', 'chat-form', input, sendButton);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      sendButton.disabled = true;
+      const res = await change('POST', `${base}/thread/${thread.id}`, { form: { messageContents: D.chatEnvelope(text), messageCount: '50' } });
+      sendButton.disabled = false;
+      if (D.chatResult(res?.json) !== 0) return toast(chatFail(res), 'circle-alert');
+      input.value = '';
+      memo.delete('threads');
+      const fresh = D.chatThreadWithMessages(res.json?.chatThread);
+      if (fresh) draw(fresh.messages);
+      else draw((await loadThread(thread.id).catch(() => null))?.messages ?? []);
+    });
+    pane.replaceChildren(
+      el('div', 'chat-head', heading, bar),
+      el('p', 'muted chat-members', `Members: ${thread.members.map(nameOf).join(', ')}`),
+      log,
+      form,
+    );
+    void change('POST', `${base}/thread/${thread.id}/read`);
+    // New messages show up on their own while the conversation is open.
+    chatTimer = setInterval(async () => {
+      if (current() !== 'chats' || !log.isConnected) return clearInterval(chatTimer);
+      const fresh = await loadThread(thread.id).catch(() => null);
+      if (fresh && (fresh.messages.at(-1)?.id ?? 0) !== lastId) draw(fresh.messages);
+    }, 8000);
+  }
+
+  // A new group chat: pick friends, optionally name it and say hello.
+  async function groupPanel(pane) {
+    const friends = (await relations().catch(() => [])).filter((r) => r.type === 3);
+    const names = await fetchAccounts(friends.map((f) => f.id));
+    if (!friends.length) return pane.replaceChildren(note('You have no friends to chat with yet. Add some from the People tab.'));
+    const picks = new Map();
+    const boxes = friends.map((f) => {
+      const box = el('input', 'switch');
+      box.type = 'checkbox';
+      picks.set(f.id, box);
+      return el('label', 'row-inline', box, el('span', '', names.get(f.id)?.displayName ?? `Player ${f.id}`));
+    });
+    const name = el('input', 'input');
+    name.type = 'text';
+    name.placeholder = 'Group name (optional)';
+    name.maxLength = 128;
+    const hello = el('input', 'input');
+    hello.type = 'text';
+    hello.placeholder = 'First message (optional)';
+    hello.maxLength = 500;
+    const create = button('primary', 'Start chat', 'message-circle', async () => {
+      const ids = [...picks].filter(([, box]) => box.checked).map(([id]) => id);
+      if (!ids.length) return toast('Pick at least one friend.', 'circle-alert');
+      if (ids.length > 49) return toast('A chat can have at most 50 people.', 'circle-alert');
+      create.disabled = true;
+      const base = await svc('chat');
+      const res = await change('POST', `${base}/thread`, { form: { ids: ids.map(String), messageContents: hello.value.trim() ? D.chatEnvelope(hello.value.trim()) : '' } });
+      const thread = D.chatThread(res?.json?.chatThread);
+      create.disabled = false;
+      if (!thread) return toast(chatFail(res), 'circle-alert');
+      if (name.value.trim() && thread.members.length > 2) await change('POST', `${base}/thread/${thread.id}/rename`, { form: { name: name.value.trim() } });
+      memo.delete('threads');
+      wantedThread = thread.id;
+      loaders.chats(true);
+    });
+    pane.replaceChildren(el('h2', 'chat-title', 'New chat'), el('div', 'chat-picks', ...boxes), name, hello, el('div', 'btn-row', create));
+  }
+
   register('chats', async (force) => {
-    const out = [head('Chats', 'Messages with your friends.')];
+    const out = [head('Chats', 'Messages with your friends and groups.')];
     if (!account) return [...out, signInNote('Sign in to read your messages.')];
     let threads;
     try {
-      threads = D.threadsFromAny(await chatGet('threads', THREAD_PATHS, null, ''));
+      threads = await loadThreads(force);
     } catch (error) {
       const auth = error.status === 401 || error.status === 403;
       return [
         ...out,
         note(
           auth
-            ? 'The chat service did not accept this sign-in. Sign out, sign in again (the launcher now asks for chat access), and retry.'
-            : `The chat service did not answer the usual routes (last: ${error.message}). The launcher tried these on ${error.host ?? 'the chat host'}:`,
-          ...(auth ? [] : [el('ul', 'diag', ...(error.tried ?? []).map((line) => el('li', '', line)))]),
+            ? 'The chat service did not accept this sign-in. Sign out, sign in again (the launcher asks for chat access), and retry.'
+            : `The chat service did not answer (${error.message}). Details are in recflare-api.log.`,
           button('outline', 'Try again', 'refresh-cw', () => loaders.chats(true)),
         ),
       ];
     }
-    const names = await fetchAccounts(threads.flatMap((t) => t.members).filter((id) => id !== account.accountId));
-    const titleOf = (t) =>
-      t.name || t.members.filter((id) => id !== account.accountId).map((id) => names.get(id)?.displayName ?? `Player ${id}`).join(', ') || 'Conversation';
-    const pane = el('section', 'chat-pane', el('p', 'empty', threads.length ? 'Choose a conversation.' : 'No conversations yet.'));
+    const names = await fetchAccounts(threads.flatMap((t) => [...t.members, ...(t.latest ? [t.latest.from] : [])]).filter((id) => id > 0 && id !== account.accountId));
+    const pane = el('section', 'chat-pane', el('p', 'empty', threads.length ? 'Choose a conversation.' : 'No conversations yet. Start one from a friend or a profile.'));
     const list = el('ul', 'chat-list');
+    const items = new Map();
+    const choose = (t) => {
+      list.querySelectorAll('.chat-thread').forEach((n) => n.classList.remove('on'));
+      items.get(t.id)?.classList.add('on');
+      void openThread(t, pane);
+    };
     for (const t of threads) {
-      const item = activate(el('li', 'chat-thread', el('span', 'person-name', titleOf(t)), el('span', 'person-sub', t.last)), () => {
-        list.querySelectorAll('.chat-thread').forEach((n) => n.classList.remove('on'));
-        item.classList.add('on');
-        openThread(t, titleOf(t), names, pane);
-      });
+      const unread = t.latest && t.latest.id > t.lastRead && t.latest.from !== account.accountId;
+      const preview = t.latest ? (t.latest.system ? D.mentions(t.latest.text, (id) => names.get(id)?.username) : t.latest.text) : '';
+      const item = activate(
+        el('li', `chat-thread${unread ? ' unread' : ''}`, el('span', 'person-name', `${t.favorite ? '★ ' : ''}${threadTitle(t, names)}`), el('span', 'person-sub', preview)),
+        () => choose(t),
+      );
+      items.set(t.id, item);
       list.append(item);
     }
-    return [...out, el('div', 'chat', el('aside', 'chat-side', el('div', 'btn-row', button('ghost sm', 'Refresh', 'refresh-cw', () => loaders.chats(true))), list), pane)];
-  });
-  async function openThread(thread, title, names, pane) {
-    pane.replaceChildren(el('p', 'empty', 'Loading...'));
-    let messages;
-    try {
-      messages = D.messagesFromAny(await chatGet('messages', MESSAGE_PATHS, thread.id, '?skip=0&take=50'));
-    } catch (error) {
-      pane.replaceChildren(note(`This conversation could not be loaded (${error.message}).`));
-      return;
+    const side = el(
+      'aside',
+      'chat-side',
+      el('div', 'btn-row', button('primary sm', 'New chat', 'plus', () => void groupPanel(pane)), button('ghost sm', 'Refresh', 'refresh-cw', () => loaders.chats(true))),
+      list,
+    );
+    if (wantedThread !== null) {
+      const wanted = threads.find((t) => t.id === wantedThread);
+      wantedThread = null;
+      if (wanted) queueMicrotask(() => choose(wanted));
     }
-    const log = el('div', 'chat-log');
-    const bubble = (m) => {
-      const mine = m.from === account.accountId;
-      const who = mine ? 'You' : names.get(m.from)?.displayName ?? (m.from ? `Player ${m.from}` : '');
-      return el('div', `bubble${mine ? ' mine' : ''}`, el('span', 'bubble-who', who), el('span', '', m.text));
-    };
-    log.append(...messages.map(bubble));
-    if (!messages.length) log.append(el('p', 'empty', 'No messages yet.'));
-    const input = el('input', 'input');
-    input.type = 'text';
-    input.placeholder = 'Write a message';
-    input.maxLength = 500;
-    input.autocomplete = 'off';
-    const send = el('button', 'btn primary', 'Send');
-    send.type = 'submit';
-    const form = el('form', 'chat-form', input, send);
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const text = input.value.trim();
-      if (!text) return;
-      send.disabled = true;
-      const base = await svc('chat');
-      const url = `${base}${MESSAGE_PATHS[chatRoute.messages].replace('{id}', encodeURIComponent(thread.id))}`.replace(/messages$/, 'message');
-      const res = await api.call('RecFlareLauncher.apiSend', { url, json: { content: text } });
-      send.disabled = false;
-      if (res?.ok) {
-        input.value = '';
-        log.querySelector('.empty')?.remove();
-        log.append(bubble({ from: account.accountId, text }));
-        log.scrollTop = log.scrollHeight;
-      } else toast(`The message was not sent (HTTP ${res?.status ?? 0}).`, 'circle-alert');
-    });
-    pane.replaceChildren(el('h2', 'chat-title', title), log, form);
-    log.scrollTop = log.scrollHeight;
-  }
+    return [...out, el('div', 'chat', side, pane)];
+  });
 
   // A player's page: header, their rooms, their photos. Used for "Your profile" and for others.
   async function personPage(who, self, force) {
@@ -608,19 +803,32 @@
     }
     if (!self) out.push(backBar());
     else out.push(head('Your profile', 'Your account, rooms and photos.'));
+    const actions = [];
+    if (self) actions.push(button('ghost', 'Sign out', 'log-out', () => $('sign-out')?.click()));
+    else if (account) {
+      const rel = D.relationOf(await relations(force).catch(() => []), acc.id);
+      actions.push(button('primary', 'Message', 'message-circle', () => openChatWith([acc.id])));
+      if (rel.type === 3) actions.push(button('outline', 'Remove friend', 'x', () => friendCall('/v2/removefriend', acc.id, 'Friend removed.')));
+      else if (rel.type === 2) actions.push(button('outline', 'Accept friend request', 'check', () => friendCall('/v2/acceptfriendrequest', acc.id, 'Friend added.')));
+      else if (rel.type === 1) actions.push(button('outline', 'Cancel friend request', 'x', () => friendCall('/v2/removefriend', acc.id, 'Request cancelled.')));
+      else actions.push(button('outline', 'Add friend', 'plus', () => friendCall('/v2/sendfriendrequest', acc.id, 'Friend request sent.')));
+      actions.push(button('ghost', rel.favorited ? 'Unfavorite player' : 'Favorite player', 'star', () => friendCall(rel.favorited ? '/v1/unfavorite' : '/v1/favorite', acc.id)));
+    }
     out.push(
       el(
         'div',
         'panel profile-card',
         avatar(acc.displayName, acc.profileImage, 'avatar big'),
         el('div', 'profile-text', el('h2', '', acc.displayName), el('p', 'muted', acc.username ? `@${acc.username}` : '')),
-        ...(self ? [el('div', 'btn-row', button('ghost', 'Sign out', 'log-out', () => $('sign-out')?.click()))] : []),
+        ...(actions.length ? [el('div', 'btn-row', ...actions)] : []),
       ),
     );
-    const [rooms, photos] = await Promise.all([
+    const [rooms, photos, showcase] = await Promise.all([
       cached(`rooms-by:${self ? 'me' : acc.id}`, () => (self ? fetchMyRooms() : fetchRoomsBy(acc.id)), force).catch(() => undefined),
       cached(`photos-of:${acc.id}`, () => fetchPlayerPhotos(acc.id), force).catch(() => undefined),
+      cached(`showcase:${acc.id}`, () => fetchShowcase(acc.id), force).catch(() => []),
     ]);
+    if (showcase?.length) out.push(block('Showcase', await roomList(showcase.slice(0, 8))));
     out.push(
       block(
         self ? 'Your rooms' : 'Rooms',
@@ -629,7 +837,7 @@
     );
     out.push(
       block(
-        self ? 'Your photos' : 'Photos',
+        self ? 'Your portfolio' : 'Portfolio',
         ...(self ? [uploadControl()] : []),
         photos?.length
           ? photoGrid(photos.slice(0, 12).map((p) => ({ ...p, username: acc.username, own: self })))
@@ -747,7 +955,38 @@
         ['star', D.compact(room.favorites), 'favorites'],
       ].map(([i, n, label]) => el('div', 'stat', icon(i), el('b', '', n), el('span', '', label))),
     );
+    const counts = { cheers: room.cheers, favorites: room.favorites };
+    const numbers = stats.querySelectorAll('.stat b');
     const out = [backBar(), art, stats];
+    if (account) {
+      const mineNow = await fetchInteraction(room.id).catch(() => null);
+      if (mineNow) {
+        const toggle = (label, onIcon, key, countKey, path) => {
+          let on = mineNow[key];
+          const b = button(on ? 'primary' : 'outline', on ? label.on : label.off, onIcon, async () => {
+            b.disabled = true;
+            const res = await change(on ? 'DELETE' : 'PUT', `${await svc('rooms')}/rooms/${encodeURIComponent(room.id)}/interactionby/me/${path}`);
+            b.disabled = false;
+            if (!res?.ok) return toast(`That didn't work (HTTP ${res?.status ?? 0}).`, 'circle-alert');
+            on = !on;
+            counts[countKey] += on ? 1 : -1;
+            numbers[countKey === 'cheers' ? 1 : 2].textContent = D.compact(counts[countKey]);
+            b.lastChild.textContent = on ? label.on : label.off;
+            b.className = `btn ${on ? 'primary' : 'outline'}`;
+            memo.delete(`room:${room.id}`);
+          });
+          return b;
+        };
+        out.push(
+          el(
+            'div',
+            'btn-row',
+            toggle({ on: 'Liked', off: 'Like' }, 'heart', 'cheered', 'cheers', 'cheer'),
+            toggle({ on: 'Favorited', off: 'Favorite' }, 'star', 'favorited', 'favorites', 'favorite'),
+          ),
+        );
+      }
+    }
     if (by) out.push(el('ul', 'people', personCard({ name: by.displayName, sub: `@${by.username} · creator`, id: room.creatorId, username: by.username, image: by.profileImage })));
     if (room.description) out.push(block('About', el('p', 'room-desc', room.description)));
     if (room.tags.length) out.push(el('div', 'tag-row', ...room.tags.map((tag) => el('span', 'tag', tag))));
@@ -785,6 +1024,7 @@
         stack.length = 0;
       }
     }
+    if (view !== 'chats') clearInterval(chatTimer);
     loaders[view]?.();
   });
   document.addEventListener('rf:account', (event) => {
@@ -792,7 +1032,7 @@
     account = event.detail ?? null;
     toggle.hidden = account?.studio !== true;
     if ((account?.accountId ?? null) !== before) {
-      for (const key of [...memo.keys()]) if (key.includes(':me') || key.startsWith('rooms-by:') || key.startsWith('photos-of:')) memo.delete(key);
+      for (const key of [...memo.keys()]) if (key.includes(':me') || key.startsWith('rooms-by:') || key.startsWith('photos-of:') || key === 'relations' || key === 'threads') memo.delete(key);
       const view = current();
       if (loaders[view]) loaders[view](true);
     }

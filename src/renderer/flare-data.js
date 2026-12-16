@@ -155,6 +155,8 @@
         roomId: i.RoomId ?? null,
         roomName: typeof i.RoomName === 'string' ? i.RoomName : '',
         createdAt: String(i.CreatedAt ?? ''),
+        isPublic: i.Accessibility === 1,
+        cheers: Number(i.CheerCount) || 0,
       }));
   }
 
@@ -172,53 +174,85 @@
     return 'other';
   }
 
-  // ---- chat: the service's answers are read defensively (names differ between versions) ----
-  const pick = (o, keys) => {
-    for (const k of keys) if (o?.[k] !== undefined && o[k] !== null) return o[k];
-    return undefined;
-  };
-  const messageText = (m) => {
-    if (m === undefined || m === null) return '';
-    if (typeof m === 'string') return m;
-    const v = pick(m, ['Content', 'content', 'Text', 'text', 'Data', 'data', 'Message', 'message', 'Body', 'body']);
-    return typeof v === 'string' ? v : '';
-  };
-  const listOf = (body, keys) => {
-    if (Array.isArray(body)) return body;
-    for (const k of keys) if (Array.isArray(body?.[k])) return body[k];
-    return [];
-  };
-  const accountIdOf = (p) =>
-    typeof p === 'number' ? p : pick(p ?? {}, ['AccountId', 'accountId', 'PlayerId', 'playerId', 'UserId', 'userId', 'Id', 'id']);
-
-  function threadsFromAny(body) {
-    return listOf(body, ['Threads', 'threads', 'Results', 'results', 'Items', 'items'])
-      .map((t) => ({
-        id: pick(t ?? {}, ['Id', 'id', 'ThreadId', 'threadId']) ?? null,
-        name: String(pick(t ?? {}, ['Name', 'name', 'Title', 'title']) ?? ''),
-        members: listOf(t, ['Participants', 'participants', 'Members', 'members', 'AccountIds', 'accountIds', 'PlayerIds', 'playerIds'])
-          .map(accountIdOf)
-          .filter((id) => typeof id === 'number'),
-        last: messageText(pick(t ?? {}, ['LastMessage', 'lastMessage', 'Latest', 'latest'])),
-        updated: String(pick(t ?? {}, ['UpdatedAt', 'updatedAt', 'LastMessageAt', 'lastMessageAt', 'ModifiedAt']) ?? ''),
-      }))
-      .filter((t) => t.id !== null);
+  // ---- chat (the server's chat worker: ChatThreadDto / ChatMessageDto) ---------------------
+  const SYSTEM_SENDER = -5;
+  // A message carries an envelope string: {"Type":0,"Version":1,"Data":"hi"}.
+  function chatText(contents) {
+    try {
+      const o = JSON.parse(contents);
+      if (o && typeof o === 'object') return typeof o.Data === 'string' ? o.Data : '';
+    } catch {
+      // not JSON: show it as it is
+    }
+    return String(contents ?? '');
   }
+  const chatEnvelope = (text) => JSON.stringify({ Type: 0, Version: 1, Data: String(text) });
+  // "Player <@U12> left" -> "Player @name left"
+  const mentions = (text, nameOf) => String(text).replace(/<@U(\d+)>/g, (_m, id) => `@${nameOf(Number(id)) ?? `player ${id}`}`);
 
-  function messagesFromAny(body) {
-    return listOf(body, ['Messages', 'messages', 'Results', 'results', 'Items', 'items'])
-      .map((m) => ({
-        id: pick(m ?? {}, ['Id', 'id', 'MessageId', 'messageId']) ?? null,
-        from: accountIdOf({ AccountId: pick(m ?? {}, ['AccountId', 'accountId', 'SenderId', 'senderId', 'FromPlayerId', 'fromPlayerId', 'PlayerId', 'playerId']) }),
-        text: messageText(m),
-        at: String(pick(m ?? {}, ['SentAt', 'sentAt', 'CreatedAt', 'createdAt', 'SentTime', 'sentTime', 'Timestamp', 'timestamp']) ?? ''),
-      }))
-      .filter((m) => m.text)
-      .sort((a, b) => (a.at && b.at ? a.at.localeCompare(b.at) : 0));
+  function chatMessage(m) {
+    if (!m || typeof m.chatMessageId !== 'number') return null;
+    return {
+      id: m.chatMessageId,
+      thread: m.chatThreadId,
+      from: m.senderPlayerId,
+      system: m.senderPlayerId === SYSTEM_SENDER,
+      at: String(m.timeSent ?? ''),
+      text: chatText(m.contents),
+      hidden: m.moderationState === 2,
+    };
+  }
+  function chatThread(t) {
+    if (!t || typeof t.chatThreadId !== 'number') return null;
+    return {
+      id: t.chatThreadId,
+      members: (Array.isArray(t.playerIds) ? t.playerIds : []).filter((id) => typeof id === 'number'),
+      name: String(t.chatThreadName ?? ''),
+      type: t.chatThreadType ?? 0, // 0 player chat (DMs and groups), 1 club, 2 party
+      favorite: t.isFavorited === true,
+      snoozedUntil: t.snoozedUntil ?? null,
+      lastRead: t.lastReadMessageId ?? 0,
+      latest: chatMessage(t.latestMessage),
+    };
+  }
+  // GET /thread: favorites first, then the newest conversation first (the server already sorts by time).
+  function chatThreads(body) {
+    const list = (Array.isArray(body) ? body : []).map(chatThread).filter(Boolean);
+    return [...list.keys()].sort((a, b) => Number(list[b].favorite) - Number(list[a].favorite) || a - b).map((i) => list[i]);
+  }
+  // GET /thread/{id}: the thread plus its messages, oldest first for reading.
+  function chatThreadWithMessages(body) {
+    const thread = chatThread(body);
+    if (!thread) return null;
+    const messages = (Array.isArray(body.messages) ? body.messages : []).map(chatMessage).filter((m) => m && !m.hidden);
+    return { ...thread, messages: messages.sort((a, b) => a.id - b.id) };
+  }
+  // POST /thread and POST /thread/{id} answer a wrapper { chatThread, chatResult } (ChatResult 0 = success).
+  const chatResult = (body) => (typeof body === 'number' ? body : Number(body?.chatResult ?? body?.ChatResult ?? -1));
+
+  // ---- friends: GET /api/relationships/v2/get ------------------------------------------------
+  // 0 none, 1 request sent, 2 request received, 3 friend
+  function relationships(body) {
+    return (Array.isArray(body) ? body : [])
+      .filter((r) => r && typeof r.PlayerID === 'number')
+      .map((r) => ({ id: r.PlayerID, type: r.RelationshipType ?? 0, favorited: r.Favorited === 1, ignored: r.Ignored === 1, muted: r.Muted === 1 }));
+  }
+  const relationOf = (list, id) => list.find((r) => r.id === id) ?? { id, type: 0, favorited: false, ignored: false, muted: false };
+
+  // One account (GET /account/{id} or /account/username/{name}).
+  function accountOne(body) {
+    return body && typeof body.accountId === 'number'
+      ? { id: body.accountId, username: body.username ?? '', displayName: body.displayName || body.username || 'Player', profileImage: body.profileImage || null }
+      : null;
+  }
+  // GET /rooms/{id}/interactionby/me
+  function roomInteraction(body) {
+    return { cheered: body?.Cheered === true, favorited: body?.Favorited === true };
   }
 
   return {
-    imageFormat, threadsFromAny, messagesFromAny,
+    imageFormat, chatText, chatEnvelope, mentions, chatMessage, chatThread, chatThreads, chatThreadWithMessages, chatResult,
+    relationships, relationOf, accountOne, roomInteraction,
     roomsFromAny, roomDetail, accountList, pickAccount, photosFromPlayer,
     WEB, compact, imageUrl, initials, roomsFromList, roomsFromHot, photosFromSlideshow, peopleFromPhotos,
     accountMap, creatorsFromRooms, cleanUsername, profileUrl, roomUrl, filterRooms,

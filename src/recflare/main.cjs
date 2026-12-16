@@ -261,7 +261,7 @@ function parseUrl(raw) {
     return null;
   }
 }
-async function apiCall(method, u, { json, body, headers: extra } = {}) {
+async function apiCall(method, u, { json, form, body, headers: extra } = {}) {
   const started = Date.now();
   const signedIn = Boolean(accessToken) && !noToken(u.hostname);
   const label = `${method} ${u.hostname}${u.pathname}${u.search}`;
@@ -269,10 +269,18 @@ async function apiCall(method, u, { json, body, headers: extra } = {}) {
     const headers = { accept: 'application/json', 'user-agent': USER_AGENT, ...extra };
     if (signedIn) headers.authorization = `Bearer ${accessToken}`;
     if (json !== undefined) headers['content-type'] = 'application/json';
+    let payload = json !== undefined ? JSON.stringify(json) : body;
+    if (form !== undefined) {
+      // Form fields: a value may be a list (repeated key, e.g. ids=1&ids=2).
+      const fields = new URLSearchParams();
+      for (const [key, value] of Object.entries(form)) for (const one of [].concat(value)) fields.append(key, String(one));
+      payload = fields.toString();
+      headers['content-type'] = 'application/x-www-form-urlencoded';
+    }
     const res = await fetch(u.href, {
       method,
       headers,
-      body: json !== undefined ? JSON.stringify(json) : body,
+      body: payload,
       signal: AbortSignal.timeout(body ? 120000 : 15000),
     });
     const text = await res.text();
@@ -293,12 +301,14 @@ handle('apiGet', async (_event, rawUrl) => {
   const u = parseUrl(rawUrl);
   return u ? apiCall('GET', u) : { status: 0, ok: false, error: 'address not allowed' };
 });
-// Small JSON writes (sending a chat message). Only POST and PUT, only to the game's own hosts.
+// Writes to the game's own services: POST, PUT or DELETE, with a JSON body or form fields. Only to
+// the game's own https hosts.
 handle('apiSend', async (_event, args) => {
   const u = parseUrl(args?.url);
   const method = String(args?.method ?? 'POST').toUpperCase();
-  if (!u || !['POST', 'PUT'].includes(method)) return { status: 0, ok: false, error: 'address not allowed' };
-  return apiCall(method, u, { json: args.json ?? {} });
+  if (!u || !['POST', 'PUT', 'DELETE'].includes(method)) return { status: 0, ok: false, error: 'address not allowed' };
+  const options = args.form && typeof args.form === 'object' ? { form: args.form } : args.json !== undefined ? { json: args.json } : {};
+  return apiCall(method, u, options);
 });
 
 // Service discovery: ns.recflare.net answers { Label: "https://host" } for every service.
@@ -358,7 +368,7 @@ handle('photoUpload', async (_event, args) => {
     roomId: chosenRoom === undefined ? learned.roomId : chosenRoom,
     playerEventId: null,
     accessibility: args?.isPublic === false ? 0 : 1,
-    description: String(args?.description ?? '').slice(0, 500) || null,
+    description: String(args?.description ?? '').slice(0, 280) || null,
   });
   const formData = new FormData();
   const fileName = String(args?.name ?? 'photo').replace(/[^\w.\- ]/g, '_').slice(0, 80) || 'photo';
@@ -372,42 +382,29 @@ handle('photoUpload', async (_event, args) => {
   return { ok: true, imageName: res.json?.ImageName ?? '' };
 });
 
-// Changing one of your own photos. The server's routes for this are tried in order; 404 and 405
-// mean "no such route here", anything else (success, not allowed, bad request) is the answer.
-async function changePhoto(routes) {
+// Changing one of your own photos (the game API identifies a photo by its ImageName).
+async function changePhoto(route, body) {
   if (!accessToken) return { ok: false, error: 'Sign in first.' };
   const apiBase = (await services()).api ?? 'https://api.recflare.net';
-  const tried = [];
-  for (const [method, route, json] of routes) {
-    const res = await apiCall(method, new URL(`${apiBase}${route}`), json === undefined ? {} : { json });
-    tried.push(`${method} ${route} -> ${res.status}`);
-    if (res.status === 404 || res.status === 405) continue;
-    if (res.ok) return { ok: true, tried };
-    const hint = res.status === 401 || res.status === 403 ? ' It may not be your photo, or sign out and in again.' : '';
-    return { ok: false, status: res.status, error: `The server did not accept the change (HTTP ${res.status}).${hint}`, tried };
-  }
-  return { ok: false, error: "The server has no route for this change that the launcher knows. Details are in recflare-api.log.", tried };
+  const res = await apiCall('POST', new URL(`${apiBase}${route}`), { json: body });
+  if (res.ok) return { ok: true };
+  const hint = res.status === 401 || res.status === 403 ? ' It may not be your photo, or sign out and in again.' : '';
+  return { ok: false, status: res.status, error: `The server did not accept the change (HTTP ${res.status}).${hint}` };
 }
-const photoId = (value) => (/^\d{1,18}$/.test(String(value ?? '')) ? String(value) : null);
-handle('photoDelete', async (_event, id) => {
-  const pid = photoId(id);
-  if (!pid) return { ok: false, error: 'That photo has no id.' };
-  return changePhoto([
-    ['DELETE', `/api/images/v4/${pid}`],
-    ['DELETE', `/api/images/v1/${pid}`],
-    ['POST', `/api/images/v4/${pid}/delete`],
-  ]);
+const imageName = (value) => (typeof value === 'string' && /^[\w./\-]{1,200}$/.test(value) && !value.includes('..') ? value : null);
+handle('photoDelete', async (_event, args) => {
+  const name = imageName(args?.imageName);
+  return name ? changePhoto('/api/images/v1/deletesaved', { ImageName: name }) : { ok: false, error: 'That photo has no name.' };
 });
 handle('photoRename', async (_event, args) => {
-  const pid = photoId(args?.id);
-  if (!pid) return { ok: false, error: 'That photo has no id.' };
-  const text = String(args?.description ?? '').trim().slice(0, 500);
-  const body = { description: text, name: text };
-  return changePhoto([
-    ['PUT', `/api/images/v4/${pid}`, body],
-    ['PATCH', `/api/images/v4/${pid}`, body],
-    ['POST', `/api/images/v4/${pid}/rename`, body],
-  ]);
+  const name = imageName(args?.imageName);
+  if (!name) return { ok: false, error: 'That photo has no name.' };
+  const text = String(args?.description ?? '').trim().slice(0, 280);
+  return changePhoto('/api/images/v1/modifydescription', { ImageName: name, Description: text || null });
+});
+handle('photoAccess', async (_event, args) => {
+  const name = imageName(args?.imageName);
+  return name ? changePhoto('/api/images/v2/modifyaccessibility', { ImageName: name, Accessibility: args?.isPublic ? 1 : 0 }) : { ok: false, error: 'That photo has no name.' };
 });
 
 handle('authCancel', () => {
