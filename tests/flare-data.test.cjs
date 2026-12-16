@@ -66,7 +66,7 @@ test('room page, account search and player photos are read defensively', () => {
   assert.equal(D.pickAccount(list, 'zed').id, 3);
   assert.equal(D.pickAccount(list, 'other'), null);
   assert.deepEqual(D.photosFromPlayer({ Images: [{ ImageName: 'a.jpg', RoomName: 'R', SavedImageId: 55, Description: 'sunset', CreatedAt: '2026-01-01' }, {}] }), [
-    { name: 'a.jpg', id: 55, description: 'sunset', username: '', roomId: null, roomName: 'R', createdAt: '2026-01-01' },
+    { name: 'a.jpg', id: 55, description: 'sunset', username: '', roomId: null, roomName: 'R', createdAt: '2026-01-01', isPublic: false, cheers: 0 },
   ]);
   assert.deepEqual(D.photosFromPlayer([{ ImageName: 'b.jpg' }]).map((p) => p.name), ['b.jpg']);
   assert.deepEqual(D.photosFromPlayer('x'), []);
@@ -82,23 +82,39 @@ test('picture formats are judged by their bytes', () => {
   assert.equal(D.imageFormat(null), 'other');
 });
 
-test('chat threads and messages are read whichever way the service names things', () => {
-  const threads = D.threadsFromAny({ Threads: [
-    { Id: 'a1', Participants: [{ AccountId: 5 }, { accountId: 9 }], LastMessage: { Content: 'hi' }, UpdatedAt: '2026-01-02' },
-    { id: 7, name: 'Crew', members: [3, 4], lastMessage: 'yo' },
+test('chat threads, messages and envelopes follow the server\'s chat worker', () => {
+  assert.equal(D.chatText('{"Type":0,"Version":1,"Data":"hi there"}'), 'hi there');
+  assert.equal(D.chatText('plain text'), 'plain text');
+  assert.equal(D.chatEnvelope('yo'), '{"Type":0,"Version":1,"Data":"yo"}');
+  assert.equal(D.mentions('Player <@U12> left', (id) => (id === 12 ? 'Zed' : undefined)), 'Player @Zed left');
+  assert.equal(D.mentions('<@U9> joined', () => undefined), '@player 9 joined');
+  const msg = (id, from, text, extra = {}) => ({ chatMessageId: id, chatThreadId: 7, senderPlayerId: from, timeSent: '2026-01-01T10:00:0' + id + 'Z', contents: D.chatEnvelope(text), moderationState: 0, ...extra });
+  const threads = D.chatThreads([
+    { chatThreadId: 1, playerIds: [5, 9], lastReadMessageId: 0, chatThreadName: '', chatThreadType: 0, snoozedUntil: null, isFavorited: false, latestMessage: msg(1, 9, 'newest') },
+    { chatThreadId: 2, playerIds: [5, 3, 4], lastReadMessageId: 4, chatThreadName: 'Crew', chatThreadType: 0, snoozedUntil: null, isFavorited: true, latestMessage: null },
     { nothing: true },
-  ] });
-  assert.equal(threads.length, 2);
-  assert.deepEqual(threads[0], { id: 'a1', name: '', members: [5, 9], last: 'hi', updated: '2026-01-02' });
-  assert.deepEqual(threads[1].members, [3, 4]);
-  assert.equal(threads[1].last, 'yo');
-  assert.deepEqual(D.threadsFromAny([{ ThreadId: 1 }]).map((t) => t.id), [1]);
-  assert.deepEqual(D.threadsFromAny({ error: 'x' }), []);
-  const messages = D.messagesFromAny([
-    { Id: 2, SenderId: 9, Content: 'second', SentAt: '2026-01-02T10:00:00Z' },
-    { Id: 1, AccountId: 5, text: 'first', createdAt: '2026-01-01T10:00:00Z' },
-    { Id: 3, AccountId: 5, Content: '' },
   ]);
-  assert.deepEqual(messages.map((m) => [m.text, m.from]), [['first', 5], ['second', 9]]);
-  assert.deepEqual(D.messagesFromAny(null), []);
+  assert.deepEqual(threads.map((t) => t.id), [2, 1]); // favorites first
+  assert.deepEqual(threads[1].members, [5, 9]);
+  assert.equal(threads[1].latest.text, 'newest');
+  assert.equal(threads[0].latest, null);
+  assert.deepEqual(D.chatThreads(null), []);
+  const full = D.chatThreadWithMessages({ chatThreadId: 7, playerIds: [5, 9], chatThreadName: '', isFavorited: false, messages: [msg(3, 5, 'third'), msg(1, 9, 'first'), msg(2, -5, '<@U9> left'), msg(4, 9, 'hidden one', { moderationState: 2 })] });
+  assert.deepEqual(full.messages.map((m) => [m.id, m.text, m.system]), [[1, 'first', false], [2, '<@U9> left', true], [3, 'third', false]]);
+  assert.equal(D.chatThreadWithMessages(null), null);
+  assert.equal(D.chatResult({ chatResult: 0 }), 0);
+  assert.equal(D.chatResult(3), 3);
+  assert.equal(D.chatResult({}), -1);
 });
+
+test('friends, single accounts and room interactions', () => {
+  const rel = D.relationships([{ PlayerID: 3, RelationshipType: 3, Favorited: 1, Ignored: 0, Muted: 0 }, { PlayerID: 4, RelationshipType: 2, Favorited: 0, Ignored: 0, Muted: 1 }, { bad: 1 }]);
+  assert.deepEqual(rel.map((r) => [r.id, r.type, r.favorited, r.muted]), [[3, 3, true, false], [4, 2, false, true]]);
+  assert.equal(D.relationOf(rel, 3).type, 3);
+  assert.equal(D.relationOf(rel, 99).type, 0);
+  assert.deepEqual(D.accountOne({ accountId: 8, username: 'zed', displayName: '', profileImage: 'p' }), { id: 8, username: 'zed', displayName: 'zed', profileImage: 'p' });
+  assert.equal(D.accountOne({}), null);
+  assert.deepEqual(D.roomInteraction({ Cheered: true, Favorited: false }), { cheered: true, favorited: false });
+  assert.deepEqual(D.roomInteraction(null), { cheered: false, favorited: false });
+});
+

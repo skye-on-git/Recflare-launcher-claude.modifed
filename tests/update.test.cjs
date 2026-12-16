@@ -158,3 +158,25 @@ test('a missing index reports a clear error', async () => {
   await assert.rejects(() => call('launcherCheckUpdate'), /Could not check for launcher updates \(HTTP 503\)/);
   global.fetch = original;
 });
+
+test('the official launcher always goes into its own standard folder (its installer refuses other folders silently)', () => {
+  const standard = path.join('C:\\Users\\kim\\AppData\\Local', 'Programs', 'recflare-launcher');
+  const mine = U.planInstall({ official: true, current: 'C:\\Users\\kim\\AppData\\Local\\Programs\\recroom-studio-launcher', standard, currentExe: 'x.exe' });
+  assert.equal(mine.dir, standard);
+  assert.equal(mine.launch, path.join(standard, 'RecFlare Launcher.exe'));
+  assert.equal(mine.sameFolder, false);
+  const inPlace = U.planInstall({ official: true, current: standard.toUpperCase(), standard, currentExe: 'x.exe' });
+  assert.equal(inPlace.sameFolder, true);
+  const mod = U.planInstall({ official: false, current: 'D:\\Games\\Launcher', standard, currentExe: 'D:\\Games\\Launcher\\RecFlare Launcher.exe' });
+  assert.equal(mod.dir, 'D:\\Games\\Launcher');
+});
+
+test('the helper waits for the launcher, installs silently into the chosen folder and opens the right launcher', () => {
+  const script = U.helperScript({ file: "C:\\t\\Setup's.exe", dir: 'C:\\L\\recflare-launcher', launch: 'C:\\L\\recflare-launcher\\RecFlare Launcher.exe', fallbackLaunch: 'C:\\old\\Launcher.exe', pid: 1234, log: 'C:\\log.txt' });
+  assert.match(script, /Wait-Process -Id 1234/);
+  assert.match(script, /'\/S','\/D=C:\\L\\recflare-launcher'/);
+  assert.match(script, /Setup''s\.exe/); // quotes are escaped
+  assert.match(script, /Test-Path -LiteralPath 'C:\\L\\recflare-launcher\\RecFlare Launcher\.exe'/);
+  assert.match(script, /opened previous launcher/);
+  assert.match(script, /installer exit/);
+});

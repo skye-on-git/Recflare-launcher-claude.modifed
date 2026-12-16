@@ -93,6 +93,33 @@ async function modIndex() {
 const installable = (versions) => versions.filter((v) => !v.base || v.base === baseVersion());
 
 const installDir = () => path.dirname(app.getPath('exe'));
+// The official launcher's installer only upgrades folders that look like an old Rec Room Studio
+// launcher, or its own standard folder. Anything else makes it stop silently (exit code 87), so the
+// official launcher is always installed into its standard folder.
+const officialDir = () => path.join(process.env.LOCALAPPDATA || path.join(app.getPath('home'), 'AppData', 'Local'), 'Programs', 'recflare-launcher');
+const sameDir = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+// Where an install goes and which launcher opens afterwards.
+function planInstall({ official, current, standard, currentExe }) {
+  if (!official) return { dir: current, launch: currentExe };
+  return { dir: standard, launch: path.join(standard, 'RecFlare Launcher.exe'), sameFolder: sameDir(current, standard) };
+}
+const quote = (s) => `'${String(s).replace(/'/g, "''")}'`;
+// The detached PowerShell helper: waits for this launcher to exit (a running launcher keeps
+// app.asar locked), runs the installer silently, then opens a launcher again.
+function helperScript({ file, dir, launch, fallbackLaunch, pid, log }) {
+  return [
+    `$ErrorActionPreference='Continue'`,
+    `function L($m){try{Add-Content -LiteralPath ${quote(log)} -Value ("[{0}] {1}" -f (Get-Date -Format o),$m)}catch{}}`,
+    `L 'helper start'`,
+    `try{Stop-Process -Name 'RecFlare.Updater' -Force -ErrorAction SilentlyContinue}catch{}`,
+    `try{Wait-Process -Id ${Number(pid)} -Timeout 30 -ErrorAction Stop}catch{L ('launcher pid still running: '+$_)}`,
+    `try{Get-Process -Name 'RecFlare Launcher' -ErrorAction SilentlyContinue|Stop-Process -Force -ErrorAction SilentlyContinue}catch{}`,
+    `Start-Sleep -Milliseconds 500`,
+    `$p=Start-Process -FilePath ${quote(file)} -ArgumentList '/S',${quote('/D=' + dir)} -Wait -PassThru`,
+    `L ('installer exit '+$p.ExitCode)`,
+    `if (Test-Path -LiteralPath ${quote(launch)}) { Start-Process -FilePath ${quote(launch)}; L 'opened new launcher' } else { Start-Process -FilePath ${quote(fallbackLaunch)}; L 'opened previous launcher' }`,
+  ].join('; ');
+}
 const canSelfUpdate = () => process.platform === 'win32' && isIntegrated(installDir());
 
 function send(payload) {
@@ -118,7 +145,7 @@ let busy = false;
 
 // Downloads `url`, checks it against `expected` (sha256 hex), then installs it: an installed copy
 // upgrades in place (silently, then reopens); a portable copy just runs the installer.
-async function downloadAndInstall({ url, expected, fileName }) {
+async function downloadAndInstall({ url, expected, fileName, official = false }) {
   if (busy) throw new Error('An update is already downloading.');
   busy = true;
   try {
@@ -148,26 +175,17 @@ async function downloadAndInstall({ url, expected, fileName }) {
 
     const exe = app.getPath('exe');
     const system = process.env.SystemRoot || 'C:\\Windows';
-    if (canSelfUpdate()) {
-      // Hand over to a detached PowerShell helper that first stops the updater and waits for THIS
-      // process to fully exit (a running launcher keeps app.asar locked), then runs the installer
-      // silently and opens the launcher again.
-      const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+    const plan = planInstall({ official, current: installDir(), standard: officialDir(), currentExe: exe });
+    if (process.platform === 'win32' && (official || canSelfUpdate())) {
       const ps = path.join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-      const log = path.join(app.getPath('userData'), 'update-helper.log');
-      const script = [
-        `$ErrorActionPreference='Continue'`,
-        `function L($m){try{Add-Content -LiteralPath ${q(log)} -Value ("[{0}] {1}" -f (Get-Date -Format o),$m)}catch{}}`,
-        `L 'helper start'`,
-        `try{Stop-Process -Name 'RecFlare.Updater' -Force -ErrorAction SilentlyContinue}catch{}`,
-        `try{Wait-Process -Id ${process.pid} -Timeout 30 -ErrorAction Stop}catch{L ('launcher pid still running: '+$_)}`,
-        `try{Get-Process -Name 'RecFlare Launcher' -ErrorAction SilentlyContinue|Stop-Process -Force -ErrorAction SilentlyContinue}catch{}`,
-        `Start-Sleep -Milliseconds 500`,
-        `$p=Start-Process -FilePath ${q(file)} -ArgumentList '/S',${q('/D=' + installDir())} -Wait -PassThru`,
-        `L ('installer exit '+$p.ExitCode)`,
-        `Start-Process -FilePath ${q(exe)}`,
-        `L 'relaunched'`,
-      ].join('; ');
+      const script = helperScript({
+        file,
+        dir: plan.dir,
+        launch: plan.launch,
+        fallbackLaunch: exe,
+        pid: process.pid,
+        log: path.join(app.getPath('userData'), 'update-helper.log'),
+      });
       spawn(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
         detached: true,
         stdio: 'ignore',
@@ -238,8 +256,8 @@ function register(handle) {
     const release = await officialRelease();
     if (!release.setup || !release.sha) throw new Error('The official launcher installer was not found in its latest release.');
     const expected = (await (await fetch(release.sha)).text()).trim().split(/\s+/)[0].toLowerCase();
-    await downloadAndInstall({ url: release.setup, expected, fileName: `RecFlareLauncher-Setup-${release.version || 'official'}.exe` });
+    await downloadAndInstall({ url: release.setup, expected, fileName: `RecFlareLauncher-Setup-${release.version || 'official'}.exe`, official: true });
   });
 }
 
-module.exports = { register, currentVersion, newer, compareVersions, parseVersion, parseIndex, installable };
+module.exports = { register, planInstall, helperScript, currentVersion, newer, compareVersions, parseVersion, parseIndex, installable };

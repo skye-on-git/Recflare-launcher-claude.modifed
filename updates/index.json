@@ -2,6 +2,14 @@
   "repo": "skye-on-git/Recflare-launcher-claude.modifed",
   "versions": [
     {
+      "version": "0.2.13-mod.3",
+      "base": "0.2.13",
+      "date": "2026-12-13",
+      "notes": "Chats now use the server's real chat routes: conversations, messages, send, group chats, favorite, rename, leave. Friends (requests, accept, message). Profile buttons: message, add friend, favorite. Like and favorite a room. Showcase and portfolio on profiles. Photo rename, delete and public/private use the real routes. The Install official launcher button now installs the official launcher into its own standard folder.",
+      "file": "updates/RecFlare-Launcher-Update-0.2.13-mod.3.exe",
+      "sha256": "045371627e7bb2c3c173a5764667aeb3b2f40a8162f2c64a293eb12350fe51a4"
+    },
+    {
       "version": "0.2.13-mod.2",
       "base": "0.2.13",
       "date": "2026-12-13",

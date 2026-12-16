@@ -79,7 +79,7 @@ test('API calls are limited to the game\'s own https hosts and are logged withou
   assert.equal((await call('apiGet', 'https://evil.example.com/x')).ok, false);
   assert.equal((await call('apiGet', 'http://rooms.recflare.net/x')).ok, false);
   assert.equal((await call('apiGet', 'https://notrecflare.net/x')).ok, false);
-  assert.equal((await call('apiSend', { method: 'DELETE', url: 'https://chat.recflare.net/x' })).ok, false);
+  assert.equal((await call('apiSend', { method: 'PATCH', url: 'https://chat.recflare.net/x' })).ok, false);
   requests.length = 0;
   const res = await call('apiGet', 'https://rooms.recflare.net/rooms/hot?skip=0&take=3');
   assert.equal(res.ok, true);
@@ -144,41 +144,45 @@ test('a room picked for an upload is used; "no room" sends null', async () => {
   assert.equal(metaOf(requests).roomId, 77); // not a number: falls back to the last photo's room
 });
 
-test('deleting a photo tries the known routes in order and stops at the first real answer', async () => {
+test('photo delete, rename and visibility use the game API\'s real routes (by image name)', async () => {
   routeStatus.clear();
-  routeStatus.set('DELETE /api/images/v4/901', 404);
-  routeStatus.set('DELETE /api/images/v1/901', 405);
-  routeStatus.set('POST /api/images/v4/901/delete', 200);
   requests.length = 0;
-  const ok = await call('photoDelete', 901);
-  assert.equal(ok.ok, true);
-  assert.equal(ok.tried.length, 3);
-  assert.equal(requests.filter((r) => r.url.includes('/api/images/')).length, 3);
-  routeStatus.clear();
-  routeStatus.set('DELETE /api/images/v4/901', 403);
-  const denied = await call('photoDelete', '901');
+  assert.equal((await call('photoDelete', { imageName: 'img/ab12.jpg' })).ok, true);
+  const del = requests.find((r) => r.url.endsWith('/api/images/v1/deletesaved'));
+  assert.equal(del.method, 'POST');
+  assert.deepEqual(JSON.parse(del.body), { ImageName: 'img/ab12.jpg' });
+  requests.length = 0;
+  assert.equal((await call('photoRename', { imageName: 'img/ab12.jpg', description: '  Sunset  ' })).ok, true);
+  assert.deepEqual(JSON.parse(requests.find((r) => r.url.endsWith('/modifydescription')).body), { ImageName: 'img/ab12.jpg', Description: 'Sunset' });
+  requests.length = 0;
+  await call('photoRename', { imageName: 'img/ab12.jpg', description: '   ' });
+  assert.equal(JSON.parse(requests.find((r) => r.url.endsWith('/modifydescription')).body).Description, null); // cleared
+  requests.length = 0;
+  await call('photoAccess', { imageName: 'img/ab12.jpg', isPublic: false });
+  assert.deepEqual(JSON.parse(requests.find((r) => r.url.endsWith('/modifyaccessibility')).body), { ImageName: 'img/ab12.jpg', Accessibility: 0 });
+  routeStatus.set('POST /api/images/v1/deletesaved', 403);
+  const denied = await call('photoDelete', { imageName: 'img/ab12.jpg' });
   assert.equal(denied.ok, false);
   assert.match(denied.error, /HTTP 403/);
-  assert.equal(denied.tried.length, 1);
   routeStatus.clear();
-  routeStatus.set('DELETE /api/images/v4/901', 404);
-  routeStatus.set('DELETE /api/images/v1/901', 404);
-  routeStatus.set('POST /api/images/v4/901/delete', 404);
-  const none = await call('photoDelete', 901);
-  assert.match(none.error, /no route/);
-  assert.equal((await call('photoDelete', '../etc')).ok, false);
-  assert.equal((await call('photoDelete', undefined)).ok, false);
-  routeStatus.clear();
+  for (const bad of [undefined, {}, { imageName: '../x' }, { imageName: 'a b' }, { imageName: 42 }]) assert.equal((await call('photoDelete', bad)).ok, false);
 });
 
-test('renaming a photo sends the new name and reports the answer', async () => {
-  routeStatus.clear();
-  routeStatus.set('PUT /api/images/v4/901', 200);
+test('writes support form fields (repeated keys), PUT and DELETE, and only to the game hosts', async () => {
   requests.length = 0;
-  const res = await call('photoRename', { id: 901, description: '  Sunset at the cafe  ' });
+  const res = await call('apiSend', { method: 'POST', url: 'https://chat.recflare.net/thread', form: { ids: ['5', '9'], messageContents: '{"Type":0,"Version":1,"Data":"hi"}' } });
   assert.equal(res.ok, true);
-  const sent = requests.find((r) => r.method === 'PUT');
-  assert.deepEqual(JSON.parse(sent.body), { description: 'Sunset at the cafe', name: 'Sunset at the cafe' });
-  assert.equal((await call('photoRename', { description: 'x' })).ok, false);
-  routeStatus.clear();
+  const sent = requests.find((r) => r.url === 'https://chat.recflare.net/thread');
+  assert.equal(sent.headers['content-type'], 'application/x-www-form-urlencoded');
+  const fields = new URLSearchParams(String(sent.body));
+  assert.deepEqual(fields.getAll('ids'), ['5', '9']);
+  assert.equal(fields.get('messageContents'), '{"Type":0,"Version":1,"Data":"hi"}');
+  assert.match(sent.headers.authorization, /^Bearer /);
+  requests.length = 0;
+  await call('apiSend', { method: 'DELETE', url: 'https://rooms.recflare.net/rooms/5/interactionby/me/cheer' });
+  assert.equal(requests[0].method, 'DELETE');
+  await call('apiSend', { method: 'PUT', url: 'https://rooms.recflare.net/rooms/5/interactionby/me/favorite' });
+  assert.equal(requests[1].method, 'PUT');
+  assert.equal((await call('apiSend', { method: 'GET', url: 'https://chat.recflare.net/thread' })).ok, false);
+  assert.equal((await call('apiSend', { method: 'POST', url: 'https://evil.example.com/thread', form: {} })).ok, false);
 });

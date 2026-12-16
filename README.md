@@ -27,8 +27,13 @@ Added on top of the official launcher 0.2.13:
   - **Photo viewer** with links to the photographer and the room.
 - **Upload photos** button in the Photos tab and on your profile (PNG and JPEG are sent as they are, other formats are
   converted to JPEG first). You can **choose a room** for the photo, or none.
-- **Manage your photos:** click one of your photos to **change its name** or **delete** it.
-- **Chats:** conversation list, messages and a send box.
+- **Manage your photos:** click one of your photos to **change its name**, **make it public or private**, or **delete** it.
+- **Chats** (using the server's real chat routes): conversation list with favorites first, messages, a send box,
+  **group chats** (pick friends, name it), **favorite**, **rename** and **leave**; new messages appear on their own.
+- **Friends:** friend requests (accept or decline), your friends with a Message button, and requests you sent. On a
+  player's page: **Message**, **Add / remove friend** and **Favorite player**.
+- **Rooms:** **Like** and **Favorite** a room from its page. A player's page also shows their **Showcase** and
+  **Portfolio** (photos).
 - **Launch screen:** a waiting screen while Rec Room starts. Choose **Fullscreen**, a small **notch at the top of the
   screen** (always on top, never blocks clicks) or **Disabled** in Settings. It shows the patch loading, says
   "Launching Rec Room" once the patch is loaded, and hands over to the game when its window shows a picture (or after
@@ -37,7 +42,8 @@ Added on top of the official launcher 0.2.13:
 - **Updates from this repository:** the launcher checks here and asks "Update to version `<version>`?" whenever it is not
   the version published here (older, or just different).
 - **Older versions:** Settings > Launcher versions lets you install any version listed here, including older ones.
-- **Install official launcher:** a button in Settings that downloads the official launcher and installs it over this one.
+- **Install official launcher:** a button in Settings that downloads the official launcher and installs it into its own
+  standard folder (`%LOCALAPPDATA%\Programs\recflare-launcher`), then opens it. The official installer refuses other folders.
 - **Service discovery:** service addresses are read from `ns.recflare.net` instead of being fixed in the launcher.
 - **Diagnostics:** every game-service call (address and result code, never your token) is written to
   `%APPDATA%\recroom-studio-launcher\recflare-api.log`.
@@ -46,9 +52,8 @@ Added on top of the official launcher 0.2.13:
 
 ### Honest status
 
-Some parts depend on how the RecFlare servers behave and may not work yet: the Chats routes, "rooms created by me",
-looking up a player by username, a player's photos, and renaming or deleting a photo are best guesses. If a page says it could not load, the
-`recflare-api.log` file shows which call failed.
+The launcher's calls follow the RecFlare server's published routes, but this version has not been run against the live
+servers. If a page says it could not load, `recflare-api.log` shows which call failed.
 
 ## Install
 
